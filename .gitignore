@@ -31,3 +31,6 @@ __pycache__/
 
 # Solo cna/INFORME.pdf es la publicación del informe; salida local de compilación.
 /cna/docs/informe/Informe_TP_I_II.pdf
+
+# Reportes, logs y certificados temporales del examen.
+/resultados/

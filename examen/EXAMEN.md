@@ -23,7 +23,25 @@ python -m unittest discover -s examen/tests -p test_search_rebuild_db.py -v
 
 No se requiere BookStack para las pruebas locales. La prueba de R2 abre
 un puerto local aleatorio para llamar por HTTP al registro real. El flujo
-del examen con Docker Compose, el Makefile y el CI quedan pendientes.
+de Docker Compose se describe abajo.
+
+## Pruebas integrales y CI
+
+En Linux con Docker Compose, OpenSSL y Make, instalar las dependencias
+de Python y pytest 8.4.2. Desde la raíz ejecutar:
+
+```bash
+make examen-test
+make examen-e2e
+```
+
+La prueba integral usa un proyecto Compose aislado con PostgreSQL,
+NATS JetStream, event-bridge, search-svc, un catálogo simulado y el
+gateway Nginx con un certificado temporal. El catálogo simulado permite
+controlar la pausa durante una lectura; no se usa para reconstruir.
+El script limpia solo el proyecto temporal que creó. Los resultados se
+escriben en `resultados/`. GitHub Actions publica el artefacto
+`resultados-examen` con JUnit, `verificacion.json` y los logs de Compose.
 
 ## Línea base para un catálogo existente
 
@@ -49,5 +67,4 @@ La ejecución inicial queda pendiente de probar en las VMs.
 
 La arquitectura se documenta en el [ADR-011](adr/ADR-011-event-store.md).
 T1–T4 y las métricas y logs de R5 pasaron localmente. Falta
-verificar el gateway y el reinicio en contenedores, completar el CI
-y producir la evidencia E1 en las VMs.
+verificar el primer resultado del workflow del examen y producir la evidencia E1 en las VMs.

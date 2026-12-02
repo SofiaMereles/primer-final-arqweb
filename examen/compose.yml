@@ -1,0 +1,73 @@
+services:
+  postgres:
+    image: postgres:17.6-alpine
+    environment:
+      POSTGRES_USER: examen
+      POSTGRES_PASSWORD: prueba-local
+      POSTGRES_DB: examen
+    healthcheck:
+      test: [CMD-SHELL, "pg_isready -U examen -d examen"]
+      interval: 1s
+      timeout: 3s
+      retries: 30
+    volumes:
+      - datos:/var/lib/postgresql/data
+  nats:
+    image: nats:2.11.8-alpine
+    command: ["-js", "--auth", "nats-prueba"]
+  bridge:
+    build:
+      context: ../cna
+      dockerfile: services/event-bridge/Dockerfile
+    environment:
+      PGHOST: postgres
+      PGDATABASE: examen
+      PGUSER: examen
+      PGPASSWORD: prueba-local
+      NATS_URL: nats://nats:4222
+      NATS_TOKEN: nats-prueba
+      SERVICE_API_KEY: historial-prueba
+      WEBHOOK_TOKEN: webhook-prueba
+    depends_on:
+      postgres: {condition: service_healthy}
+      nats: {condition: service_started}
+  search:
+    build:
+      context: ../cna
+      dockerfile: services/search-svc/Dockerfile
+    environment:
+      PGHOST: postgres
+      PGDATABASE: examen
+      PGUSER: examen
+      PGPASSWORD: prueba-local
+      NATS_URL: nats://nats:4222
+      NATS_TOKEN: nats-prueba
+      SERVICE_API_KEY: busqueda-prueba
+      EVENT_HISTORY_URL: http://fixture:8000/history
+      EVENT_HISTORY_KEY: historial-prueba
+      BOOKSTACK_URL: http://fixture:8000
+      BOOKSTACK_TOKEN: bookstack-prueba
+      BOOKSTACK_CA_FILE: /etc/ssl/certs/ca-certificates.crt
+    depends_on:
+      postgres: {condition: service_healthy}
+      fixture: {condition: service_started}
+  fixture:
+    image: python:3.13-slim-bookworm
+    command: ["python", "/fixture.py"]
+    volumes:
+      - ./fixture.py:/fixture.py:ro
+    ports:
+      - "127.0.0.1::8000"
+  gateway:
+    image: nginx:1.28-alpine
+    volumes:
+      - ${EXAMEN_RUNTIME}/gateway.conf:/etc/nginx/conf.d/default.conf:ro
+      - ${EXAMEN_RUNTIME}/gateway.crt:/etc/ssl/certs/bookstack.crt:ro
+      - ${EXAMEN_RUNTIME}/gateway.key:/etc/ssl/private/bookstack.key:ro
+    ports:
+      - "127.0.0.1::443"
+    depends_on:
+      - bridge
+      - search
+volumes:
+  datos:
