@@ -15,6 +15,7 @@ CREATE TABLE IF NOT EXISTS bridge_outbox (
 );
 CREATE INDEX IF NOT EXISTS bridge_pending ON bridge_outbox(created_at) WHERE sent_at IS NULL;
 ALTER TABLE bridge_outbox ADD COLUMN IF NOT EXISTS traceparent text;
+ALTER TABLE bridge_outbox ADD COLUMN IF NOT EXISTS search_changes jsonb;
 CREATE TABLE IF NOT EXISTS bridge_event_log (
     seq bigint PRIMARY KEY CHECK (seq > 0),
     event_id uuid UNIQUE NOT NULL,
@@ -26,7 +27,9 @@ INSERT INTO bridge_event_log (seq, event_id, event)
 SELECT
     latest.seq + ROW_NUMBER() OVER (ORDER BY outbox.sent_at, outbox.event_id),
     outbox.event_id,
-    outbox.event
+    CASE WHEN outbox.search_changes IS NULL THEN outbox.event
+         ELSE outbox.event || jsonb_build_object('search_changes', outbox.search_changes)
+    END
 FROM bridge_outbox AS outbox
 CROSS JOIN (
     SELECT COALESCE(MAX(seq), 0) AS seq
@@ -57,14 +60,25 @@ class Store:
             if not conn.execute("SELECT to_regclass('public.bridge_outbox') AS relation").fetchone()['relation']:
                 raise RuntimeError('Inbox/outbox no inicializados')
 
-    def accept(self, fingerprint, event, raw, traceparent=None):
+    def find_event(self, fingerprint):
+        with self.connect() as conn:
+            existing = conn.execute(
+                'SELECT event_id FROM bridge_inbox WHERE fingerprint = %s', (fingerprint,),
+            ).fetchone()
+        return str(existing['event_id']) if existing else None
+
+    def accept(self, fingerprint, event, raw, traceparent=None, search_changes=None):
         with self.connect() as conn:
             inserted = conn.execute('''INSERT INTO bridge_inbox(fingerprint,event_id,raw_payload,event)
               VALUES (%s,%s,%s,%s) ON CONFLICT(fingerprint) DO NOTHING RETURNING event_id''',
               (fingerprint, event['event_id'], Jsonb(raw), Jsonb(event))).fetchone()
             if inserted:
-                conn.execute('INSERT INTO bridge_outbox(event_id,event,traceparent) VALUES (%s,%s,%s)',
-                             (event['event_id'], Jsonb(event), traceparent))
+                conn.execute(
+                    '''INSERT INTO bridge_outbox(event_id,event,traceparent,search_changes)
+                       VALUES (%s,%s,%s,%s)''',
+                    (event['event_id'], Jsonb(event), traceparent,
+                     Jsonb(search_changes) if search_changes is not None else None),
+                )
                 receipt = {'event_id': event['event_id'], 'state': 'accepted'}
             else:
                 existing = conn.execute('SELECT event_id FROM bridge_inbox WHERE fingerprint=%s', (fingerprint,)).fetchone()
@@ -86,12 +100,16 @@ class Store:
                 '''UPDATE bridge_outbox
                    SET sent_at = now(), lease_until = NULL
                    WHERE event_id = %s AND sent_at IS NULL
-                   RETURNING event''',
+                   RETURNING event, search_changes''',
                 (event_id,),
             ).fetchone()
 
             if published is None:
                 return
+
+            envelope = published['event']
+            if published['search_changes'] is not None:
+                envelope = {**envelope, 'search_changes': published['search_changes']}
 
             conn.execute(
                 'LOCK TABLE bridge_event_log IN SHARE ROW EXCLUSIVE MODE'
@@ -100,7 +118,7 @@ class Store:
                 '''INSERT INTO bridge_event_log (seq, event_id, event)
                    SELECT COALESCE(MAX(seq), 0) + 1, %s, %s
                    FROM bridge_event_log''',
-                (event_id, Jsonb(published['event'])),
+                (event_id, Jsonb(envelope)),
             )
 
     def events_after(self, after_seq, limit):

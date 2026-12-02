@@ -17,6 +17,7 @@ from .config import Settings
 from .normalization import Normalizer
 from .store import Store
 from .publisher import Publisher
+from .search_capture import SearchCapture
 
 
 class JsonFormatter(logging.Formatter):
@@ -37,10 +38,15 @@ LOG.setLevel(logging.INFO)
 LOG.propagate = False
 
 
-def create_app(settings=None, store=None, broker=None):
+def create_app(settings=None, store=None, broker=None, capture=None):
     settings = settings or Settings()
     store = store or Store(settings)
     broker = broker or Publisher(settings, store)
+    if capture is None and getattr(settings, 'capture_search_changes', False):
+        from search_svc.bookstack import Reader
+        from search_svc.config import Settings as ReaderSettings
+        reader_settings = ReaderSettings()
+        capture = SearchCapture(Reader(reader_settings), reader_settings.bookstack_url)
     normalizer = Normalizer(settings.contract_dir)
     registry = CollectorRegistry()
     requests = Counter('http_requests_total', 'Peticiones HTTP por código', ['code'], registry=registry)
@@ -146,11 +152,18 @@ def create_app(settings=None, store=None, broker=None):
             fingerprint, event = normalizer.normalize(raw, request.state.request_id)
         except Exception:
             return error(request, 400, 'invalid_request', 'Webhook inválido.')
+        capture_options = {}
+        if capture is not None:
+            existing = await asyncio.to_thread(store.find_event, fingerprint)
+            if existing is not None:
+                return {'event_id': existing, 'state': 'duplicate', 'request_id': request.state.request_id}
+            capture_options['search_changes'] = await asyncio.to_thread(capture.changes, event, raw)
+
         with telemetry.operation('event-bridge', 'bridge.inbox.transaction',
                 attributes={'db.system': 'postgresql', 'db.namespace': 'bridge_db',
                             'request_id': request.state.request_id}):
             receipt = await asyncio.to_thread(store.accept, fingerprint, event, raw,
-                                             traceparent=telemetry.carrier().get('traceparent'))
+                                             traceparent=telemetry.carrier().get('traceparent'), **capture_options)
         receipt['request_id'] = request.state.request_id
         return JSONResponse(status_code=202 if receipt['state']=='accepted' else 200, content=receipt)
 

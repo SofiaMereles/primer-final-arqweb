@@ -98,12 +98,14 @@ def manifest():
             env['WEBHOOK_TOKEN_FILE'] = '/run/secrets/webhook_token'
             mounted.append('bridge_events_api_key')
             env['SERVICE_API_KEY_FILE'] = '/run/secrets/bridge_events_api_key'
-        if name == 'search':
+        if name in ('bridge', 'search'):
             mounted.append('bookstack_api_token')
             env.update(book_env, BOOKSTACK_TOKEN_FILE='/run/secrets/bookstack_api_token',
                        BOOKSTACK_PAGE_SIZE='100', RECONCILE_SECONDS='60')
             configs.append(ca)
             extra['extra_hosts'] = ['bookstack.local:192.168.145.129']
+        if name == 'bridge':
+            env['CAPTURE_SEARCH_CHANGES'] = '1'
         service(name, memory, cpu, **copy.deepcopy(app), environment=env,
                 secrets=mounted, configs=configs, ports=ports, **extra)
 

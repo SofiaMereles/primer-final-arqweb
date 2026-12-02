@@ -52,7 +52,8 @@ class EventPaginationTests(unittest.TestCase):
                 "occurred_at": "2026-12-01T12:00:00Z",
                 "payload": {"page_id": index + 1, "actor": {"id": 1, "name": "T1"}},
             }
-            store.accept(event["request_id"], event, {})
+            changes = [{"operation": "delete", "entity_type": "page", "entity_id": 1}]
+            store.accept(event["request_id"], event, {}, search_changes=changes if index == 0 else None)
             if index < 50:
                 published.append(event["event_id"])
 
@@ -67,6 +68,11 @@ class EventPaginationTests(unittest.TestCase):
         for _ in range(5):
             self.assertEqual(asyncio.run(publish_pending(broker, store)), 10)
         self.assertEqual(broker.publish.await_count, 50)
+        self.assertTrue(all(b"search_changes" not in call.args[1] for call in broker.publish.await_args_list))
+        recorded = [row["event"] for row in store.events_after(0, 50)]
+        enriched = [event for event in recorded if "search_changes" in event]
+        self.assertEqual([event["event_id"] for event in enriched], [published[0]])
+        self.assertEqual(enriched[0]["search_changes"], changes)
         store.sent(published[0])
         store.initialize()
         self.assertEqual(len(store.events_after(0, 100)), 50)
