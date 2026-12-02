@@ -63,17 +63,17 @@ def create_app(settings=None, store=None, broker=None, reader=None, rebuild=None
 
     @asynccontextmanager
     async def lifespan(app):
-        tasks = [asyncio.create_task(broker.run())]
-        if rebuild is not None:
-            tasks.append(asyncio.create_task(rebuild.run()))
+        if rebuild is None:
+            task = asyncio.create_task(broker.run())
+        else:
+            await asyncio.to_thread(store.initialize)
+            task = asyncio.create_task(rebuild.run())
         try:
             yield
         finally:
-            for task in tasks:
-                task.cancel()
-            for task in tasks:
-                with suppress(asyncio.CancelledError):
-                    await task
+            task.cancel()
+            with suppress(asyncio.CancelledError):
+                await task
 
     app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
 
@@ -118,7 +118,8 @@ def create_app(settings=None, store=None, broker=None, reader=None, rebuild=None
     async def ready(request: Request):
         try:
             await asyncio.to_thread(store.ping)
-            await broker.ping()
+            if rebuild is None:
+                await broker.ping()
         except Exception:
             return error(request, 503, 'service_unavailable', 'El servicio o una dependencia no está disponible.')
         return {'status': 'ready', 'service': 'search-svc'}

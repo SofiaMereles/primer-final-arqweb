@@ -30,6 +30,13 @@ CREATE TABLE IF NOT EXISTS search_rebuilds (
  started_at timestamptz NOT NULL DEFAULT now(),
  finished_at timestamptz
 );
+CREATE TABLE IF NOT EXISTS search_projection_versions (
+ entity_type text NOT NULL, entity_id bigint NOT NULL,
+ seq bigint NOT NULL, source_at timestamptz, PRIMARY KEY (entity_type, entity_id)
+);
+CREATE TABLE IF NOT EXISTS search_projection_cursor (
+ id integer PRIMARY KEY CHECK (id = 1), seq bigint NOT NULL
+);
 CREATE UNIQUE INDEX IF NOT EXISTS search_one_rebuild_running ON search_rebuilds(status) WHERE status = 'running';
 '''
 

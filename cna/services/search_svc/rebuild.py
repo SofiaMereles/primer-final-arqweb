@@ -1,5 +1,7 @@
 import asyncio
 import logging
+from contextlib import closing
+from itertools import chain
 from uuid import uuid4
 
 import httpx
@@ -65,6 +67,7 @@ class Rebuild:
         while True:
             try:
                 await asyncio.to_thread(self.process_next)
+                await asyncio.to_thread(self.sync_index)
             except Exception as exc:
                 LOG.warning('rebuild_worker_unavailable', extra={'error_type': type(exc).__name__})
             await asyncio.sleep(1)
@@ -90,6 +93,56 @@ class Rebuild:
                 )
                 LOG.warning('rebuild_failed', extra={'rebuild_id': str(rebuild_id), 'error_type': type(exc).__name__})
 
+    def sync_index(self):
+        with self.store.connect() as conn:
+            self.store.lock(conn)
+            if conn.execute("SELECT 1 FROM search_rebuilds WHERE status = 'running'").fetchone():
+                return
+            state = conn.execute('SELECT seq FROM search_projection_cursor WHERE id = 1').fetchone()
+            cursor = state['seq'] if state else 0
+            projection = Projection()
+            stream = self.history.events(cursor)
+            with closing(stream):
+                first = next(stream, None)
+                if first is None:
+                    return
+                for row in conn.execute('SELECT entity_type, entity_id, seq, source_at FROM search_projection_versions'):
+                    key = (row['entity_type'], row['entity_id'])
+                    projection.versions[key] = row['seq']
+                    projection.source_clocks[key] = row['source_at']
+                for event in chain((first,), stream):
+                    projection.apply(event)
+                    cursor = event['seq']
+            self.publish_projection(conn, projection, cursor, replace=projection.has_baseline)
+
+    def publish_projection(self, conn, projection, cursor, replace):
+        if replace:
+            conn.execute('DELETE FROM search_documents')
+            conn.execute('DELETE FROM search_versions')
+            conn.execute('DELETE FROM search_projection_versions')
+        for key in sorted(projection.changed):
+            doc = projection.documents.get(key)
+            if doc is not None:
+                self.store.put(conn, doc)
+            elif not replace:
+                conn.execute('DELETE FROM search_documents WHERE entity_type = %s AND entity_id = %s', key)
+            conn.execute(
+                '''INSERT INTO search_projection_versions (entity_type, entity_id, seq, source_at)
+                   VALUES (%s, %s, %s, %s)
+                   ON CONFLICT (entity_type, entity_id) DO UPDATE
+                   SET seq = EXCLUDED.seq, source_at = EXCLUDED.source_at''',
+                (*key, projection.versions[key], projection.source_clocks[key]),
+            )
+        conn.execute(
+            '''INSERT INTO search_projection_cursor (id, seq) VALUES (1, %s)
+               ON CONFLICT (id) DO UPDATE SET seq = EXCLUDED.seq''', (cursor,),
+        )
+        if replace or projection.changed:
+            conn.execute(
+                '''INSERT INTO search_state (id, reconciled_at) VALUES (1, now())
+                   ON CONFLICT (id) DO UPDATE SET reconciled_at = EXCLUDED.reconciled_at''',
+            )
+
     def rebuild(self, rebuild_id):
         LOG.info('rebuild_started', extra={'rebuild_id': str(rebuild_id)})
         projection = Projection()
@@ -103,6 +156,7 @@ class Rebuild:
             # Leer los cambios nuevos antes de publicar el índice completo.
             for event in self.history.events(cursor):
                 projection.apply(event)
+                cursor = event['seq']
             if not projection.events_applied and not projection.has_baseline:
                 raise ValueError('El historial no contiene eventos reproducibles')
             current = conn.execute('SELECT entity_type, entity_id FROM search_documents').fetchall()
@@ -110,14 +164,7 @@ class Rebuild:
                 (row['entity_type'], row['entity_id']) not in projection.versions for row in current
             ):
                 raise ValueError('El historial todavía no cubre el índice activo')
-            conn.execute('DELETE FROM search_documents')
-            conn.execute('DELETE FROM search_versions')
-            for doc in projection.documents.values():
-                self.store.put(conn, doc)
-            conn.execute(
-                '''INSERT INTO search_state (id, reconciled_at) VALUES (1, now())
-                   ON CONFLICT (id) DO UPDATE SET reconciled_at = EXCLUDED.reconciled_at''',
-            )
+            self.publish_projection(conn, projection, cursor, replace=True)
             conn.execute(
                 '''UPDATE search_rebuilds SET status = 'done', finished_at = clock_timestamp(), events_applied = %s
                    WHERE rebuild_id = %s''', (projection.events_applied, rebuild_id),

@@ -17,6 +17,8 @@ class Projection:
     def __init__(self):
         self.documents = {}
         self.versions = {}
+        self.source_clocks = {}
+        self.changed = set()
         self.events_applied = 0
         self.has_baseline = False
 
@@ -25,6 +27,8 @@ class Projection:
         if event.get('type') == 'search.baseline.started':
             self.documents.clear()
             self.versions.clear()
+            self.source_clocks.clear()
+            self.changed.clear()
             self.has_baseline = True
             return False
 
@@ -39,6 +43,12 @@ class Projection:
             if seq <= self.versions.get(key, 0):
                 continue
 
+            raw_clock = (change.get('document') or {}).get('source_at') or event.get('occurred_at')
+            source_at = clock(raw_clock) if raw_clock is not None else None
+            previous = self.source_clocks.get(key)
+            if previous is not None and source_at is not None and source_at < previous:
+                continue
+
             if change['operation'] == 'delete':
                 self.documents.pop(key, None)
             elif change['operation'] == 'upsert':
@@ -51,6 +61,8 @@ class Projection:
                 raise ValueError('Operacion de proyeccion desconocida')
 
             self.versions[key] = seq
+            self.source_clocks[key] = source_at or previous
+            self.changed.add(key)
             applied = True
 
         if applied:
