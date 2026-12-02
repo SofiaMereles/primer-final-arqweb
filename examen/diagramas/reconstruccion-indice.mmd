@@ -1,0 +1,62 @@
+sequenceDiagram
+    autonumber
+    actor Admin as Cliente administrador
+    actor Editor as BookStack
+    participant GW as Nginx
+    participant S as search-svc
+    participant DB as Almacen de busqueda
+    participant B as event-bridge
+    participant E as Registro de eventos
+
+    Admin->>GW: POST /v2/admin/search/rebuild
+    GW->>S: Iniciar reconstruccion
+    S->>DB: Guardar rebuild_id y estado running
+    S-->>GW: 202 y rebuild_id
+    GW-->>Admin: 202 y rebuild_id
+    S->>DB: Abrir indice temporal
+
+    loop Paginas de la linea base y eventos siguientes
+        S->>B: GET /v2/events con after_seq y limit
+        B->>E: Leer eventos ordenados por seq
+        E-->>B: Eventos y ultimo seq
+        B-->>S: Eventos y next_after_seq
+        S->>DB: Aplicar eventos al temporal por seq
+    end
+
+    Editor->>B: Publicar una edicion
+    B->>E: Guardar la version indexable con un seq nuevo
+
+    alt Reinicio durante la reconstruccion
+        Note over S,DB: El trabajo sigue registrado como running
+        Admin->>GW: Consultar busqueda durante la interrupcion
+        GW-->>Admin: 503 JSON con Retry-After
+        Note over S: search-svc vuelve a iniciar
+        S->>DB: Recuperar rebuild_id y rehacer el temporal
+        S->>B: Volver a leer desde la linea base
+        B->>E: Leer eventos reproducibles
+        E-->>B: Historial con la edicion
+        B-->>S: Historial paginado
+        S->>DB: Aplicar sin publicar resultados parciales
+    else Servicio en funcionamiento
+        Admin->>GW: GET /v2/search
+        GW->>S: Buscar mientras se reconstruye
+        alt Hay un indice anterior utilizable
+            S-->>GW: Resultados del indice anterior
+            GW-->>Admin: 200 y resultados
+        else No hay un indice anterior
+            S-->>GW: 503 JSON con Retry-After
+            GW-->>Admin: 503 JSON con Retry-After
+        end
+    end
+
+    S->>B: Leer hasta el punto de corte coordinado
+    B->>E: Obtener eventos restantes, incluida la edicion si falta
+    E-->>B: Eventos hasta el punto de corte
+    B-->>S: Eventos restantes
+    S->>DB: Aplicar los pendientes e intercambiar el indice atomicamente
+    Note over S,DB: Los eventos posteriores al punto de corte se aplican al indice nuevo
+    S->>DB: Guardar done, eventos aplicados y duracion
+    Admin->>GW: GET /v2/admin/search/rebuild/{id}
+    GW->>S: Consultar estado
+    S-->>GW: done, eventos aplicados y duracion
+    GW-->>Admin: 200 y estado final
