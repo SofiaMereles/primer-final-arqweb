@@ -26,7 +26,7 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [events, next_after_seq]
+                required: [events, next_after_seq, latest_seq]
                 properties:
                   events:
                     type: array
@@ -41,6 +41,11 @@ paths:
                         occurred_at: {type: string, format: date-time}
                         request_id: {type: string}
                         payload: {type: object}
+                  latest_seq:
+                    type: integer
+                    format: int64
+                    minimum: 0
+                    description: Última secuencia que el registro conoce al responder.
                   next_after_seq:
                     type: integer
                     format: int64

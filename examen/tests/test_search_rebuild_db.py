@@ -1,4 +1,6 @@
+import json
 import multiprocessing
+from contextlib import closing
 import os
 import tempfile
 import socket
@@ -18,7 +20,7 @@ from psycopg import sql
 
 from event_bridge.app import create_app as create_bridge
 from event_bridge.store import Store as BridgeStore
-from search_svc.app import create_app
+from search_svc.app import JsonFormatter, create_app
 from search_svc.rebuild import EventHistory, Rebuild
 from search_svc.replay import digest
 from search_svc.store import Store
@@ -103,14 +105,25 @@ class RebuildDatabaseTests(unittest.TestCase):
         rebuild_id = response.json()['rebuild_id']
         url = f'/v2/admin/search/rebuild/{rebuild_id}'
         self.assertEqual(client.get(url, headers=headers).json()['status'], 'running')
+        pending = history.events(0)
+        with closing(pending):
+            self.assertEqual(next(pending)['seq'], 1)
+        self.assertIn('search_index_lag_events 201.0', client.get('/metrics').text)
         self.assertEqual(client.post('/v2/admin/search/rebuild', headers=headers).status_code, 409)
 
-        Rebuild(store, history).process_next()
+        with self.assertLogs('search-svc', level='INFO') as captured:
+            rebuild.process_next()
+        messages = [json.loads(JsonFormatter().format(record)) for record in captured.records]
+        self.assertEqual([message['message'] for message in messages], ['rebuild_started', 'rebuild_completed'])
+        self.assertTrue(all(message['rebuild_id'] == rebuild_id for message in messages))
         result = client.get(url, headers=headers).json()
         self.assertEqual(result['status'], 'done')
         self.assertEqual(result['events_applied'], 200)
         self.assertGreaterEqual(result['duration_seconds'], 0)
         self.assertEqual(client.get('/v2/admin/search/digest', headers=headers).json()['digest'], original)
+        metrics = client.get('/metrics').text
+        self.assertIn('search_index_lag_events 0.0', metrics)
+        self.assertIn('search_rebuild_duration_seconds_count 1.0', metrics)
         reader.assert_not_called()
         reader.detail.assert_not_called()
         print(f'Reconstrucción local: 200 eventos, digest original y final={original}')

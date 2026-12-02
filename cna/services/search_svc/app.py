@@ -51,6 +51,8 @@ def create_app(settings=None, store=None, broker=None, reader=None, rebuild=None
     if rebuild is None and history_url != 'disabled':
         rebuild = Rebuild(store, EventHistory(history_url, settings.event_history_key))
     registry = CollectorRegistry()
+    if rebuild is not None:
+        rebuild.register_metrics(registry)
     requests = Counter('http_requests_total', 'Peticiones HTTP por código', ['code'], registry=registry)
     latency = Histogram('http_request_duration_seconds', 'Duración de solicitudes HTTP', registry=registry)
     if isinstance(reader, Reader):

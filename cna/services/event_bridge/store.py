@@ -149,6 +149,11 @@ class Store:
                 insert.executemany('INSERT INTO bridge_event_log (seq, event_id, event) VALUES (%s,%s,%s)', rows)
         return {'first_seq': first_seq, 'last_seq': cursor + len(entries), 'documents': len(changes)}
 
+    def latest_sequence(self):
+        with self.connect() as conn:
+            row = conn.execute('SELECT COALESCE(MAX(seq), 0) AS seq FROM bridge_event_log').fetchone()
+            return row['seq']
+
     def events_after(self, after_seq, limit):
         with self.connect() as conn:
             return conn.execute(

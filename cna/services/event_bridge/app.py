@@ -133,6 +133,7 @@ def create_app(settings=None, store=None, broker=None, capture=None):
                 for row in rows
             ],
             'next_after_seq': rows[-1]['seq'] if rows else after_seq,
+            'latest_seq': store.latest_sequence(),
         }
 
     @app.post('/internal/webhooks/bookstack')

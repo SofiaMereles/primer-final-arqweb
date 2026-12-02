@@ -48,6 +48,6 @@ La ejecución inicial queda pendiente de probar en las VMs.
 ## Decisiones y limitaciones
 
 La arquitectura se documenta en el [ADR-011](adr/ADR-011-event-store.md).
-T1 y la reconstrucción de 200 documentos pasaron localmente. Falta
-verificar el gateway en el despliegue, completar las pruebas de reinicio y
-consistencia en vivo, exponer las métricas y producir la evidencia E1.
+T1–T4 y las métricas y logs de R5 pasaron localmente. Falta
+verificar el gateway y el reinicio en contenedores, completar el CI
+y producir la evidencia E1 en las VMs.
