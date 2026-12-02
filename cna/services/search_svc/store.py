@@ -117,6 +117,14 @@ class Store:
             if not conn.execute('SELECT reconciled_at FROM search_state WHERE id=1').fetchone():
                 raise RuntimeError('Carga inicial pendiente')
 
+    def rebuilding_without_index(self):
+        with self.connect() as conn:
+            row = conn.execute(
+                '''SELECT EXISTS (SELECT 1 FROM search_rebuilds WHERE status = 'running')
+                          AND NOT EXISTS (SELECT 1 FROM search_documents) AS unavailable''',
+            ).fetchone()
+        return row['unavailable']
+
     def search(self, query, entity_type):
         extra = ' AND entity_type=%s' if entity_type else ''
         # Parametros en SQL; tsquery se construye como dato, no como SQL ejecutable.

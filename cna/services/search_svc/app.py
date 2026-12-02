@@ -143,6 +143,10 @@ def create_app(settings=None, store=None, broker=None, reader=None, rebuild=None
         # La credencial de laboratorio tiene el alcance de la cuenta de lectura.
         # Se vuelve a comprobar visibilidad para no exponer una entrada obsoleta
         # si un contenido fue eliminado o sus permisos cambiaron desde el índice.
+        if rebuild is not None and store.rebuilding_without_index():
+            response = error(request, 503, 'index_rebuilding', 'El índice se está reconstruyendo.')
+            response.headers['Retry-After'] = '1'
+            return response
         matches = store.search(text, entity_type)
         visible = []
         for row in matches:
