@@ -66,5 +66,9 @@ La ejecución inicial queda pendiente de probar en las VMs.
 ## Decisiones y limitaciones
 
 La arquitectura se documenta en el [ADR-011](adr/ADR-011-event-store.md).
-T1–T4 y las métricas y logs de R5 pasaron localmente. Falta
-verificar el primer resultado del workflow del examen y producir la evidencia E1 en las VMs.
+T1–T4 y la verificación de R5 pasaron localmente y en GitHub Actions.
+[La ejecución del commit 58b39b1](https://github.com/SofiaMereles/primer-final-arqweb/actions/runs/46786900353)
+incluye JUnit y verificacion.json en el artefacto resultados-examen.
+El [resultado de E1](evidencias/EX-A-E1-resumen.md) documenta ambas
+reconstrucciones con 104 entidades de BookStack. Se vació la tabla del
+índice porque PostgreSQL comparte su volumen con otros servicios.
