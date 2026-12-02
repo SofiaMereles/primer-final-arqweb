@@ -2,7 +2,7 @@ openapi: 3.1.0
 info:
   title: Administración de la reconstrucción del índice
   version: 1.0.0
-  description: Contrato de diseño de la variante A. La integración HTTP está pendiente.
+  description: Rutas administrativas habilitadas cuando search-svc tiene una fuente de eventos configurada.
 servers:
   - url: https://api.bookstack.local
 security:

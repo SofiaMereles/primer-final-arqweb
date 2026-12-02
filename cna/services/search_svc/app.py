@@ -6,8 +6,9 @@ import re
 import time
 from contextlib import asynccontextmanager, suppress
 from datetime import datetime, timezone
-from uuid import uuid4
+from uuid import UUID, uuid4
 from fastapi import FastAPI, Request
+from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, Response
 from audit_svc import telemetry
@@ -18,6 +19,7 @@ from .bookstack import Reader
 from .documents import hit
 from .store import Store
 from .broker import Broker
+from .rebuild import EventHistory, Rebuild
 
 
 class JsonFormatter(logging.Formatter):
@@ -26,7 +28,7 @@ class JsonFormatter(logging.Formatter):
                                service='search-svc', request_id=getattr(record, 'request_id', '-'),
                                message=record.getMessage(), **telemetry.log_fields(),
                                **{key: getattr(record, key) for key in ('error_type', 'attempt',
-                                  'backoff_seconds', 'elapsed_seconds', 'in_flight', 'limit')
+                                  'backoff_seconds', 'elapsed_seconds', 'in_flight', 'limit', 'rebuild_id')
                                   if hasattr(record, key)}))
 
 
@@ -40,11 +42,14 @@ LOG.setLevel(logging.INFO)
 LOG.propagate = False
 
 
-def create_app(settings=None, store=None, broker=None, reader=None):
+def create_app(settings=None, store=None, broker=None, reader=None, rebuild=None):
     settings = settings or Settings()
     reader = reader or Reader(settings)
     store = store or Store(settings, reader)
     broker = broker or Broker(settings, store, reader)
+    history_url = getattr(settings, 'event_history_url', 'disabled')
+    if rebuild is None and history_url != 'disabled':
+        rebuild = Rebuild(store, EventHistory(history_url, settings.event_history_key))
     registry = CollectorRegistry()
     requests = Counter('http_requests_total', 'Peticiones HTTP por código', ['code'], registry=registry)
     latency = Histogram('http_request_duration_seconds', 'Duración de solicitudes HTTP', registry=registry)
@@ -58,13 +63,17 @@ def create_app(settings=None, store=None, broker=None, reader=None):
 
     @asynccontextmanager
     async def lifespan(app):
-        task = asyncio.create_task(broker.run())
+        tasks = [asyncio.create_task(broker.run())]
+        if rebuild is not None:
+            tasks.append(asyncio.create_task(rebuild.run()))
         try:
             yield
         finally:
-            task.cancel()
-            with suppress(asyncio.CancelledError):
-                await task
+            for task in tasks:
+                task.cancel()
+            for task in tasks:
+                with suppress(asyncio.CancelledError):
+                    await task
 
     app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
 
@@ -141,5 +150,24 @@ def create_app(settings=None, store=None, broker=None, reader=None):
                 visible.append(hit(row))
         return dict(query=text, total=len(visible), limit=limit, offset=offset,
                     items=visible[offset:offset+limit])
+
+    if rebuild is not None:
+        @app.post('/v2/admin/search/rebuild')
+        def start_rebuild(request: Request):
+            rebuild_id = rebuild.start()
+            if rebuild_id is None:
+                return error(request, 409, 'rebuild_in_progress', 'Ya hay una reconstrucción en curso.')
+            return JSONResponse(status_code=202, content={'rebuild_id': rebuild_id})
+
+        @app.get('/v2/admin/search/rebuild/{id}')
+        def rebuild_status(request: Request, id: UUID):
+            status = rebuild.status(id)
+            if status is None:
+                return error(request, 404, 'not_found', 'Reconstrucción inexistente.')
+            return jsonable_encoder(status)
+
+        @app.get('/v2/admin/search/digest')
+        def search_digest():
+            return {'digest': rebuild.index_digest()}
 
     return app

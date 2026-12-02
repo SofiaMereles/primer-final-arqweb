@@ -106,6 +106,10 @@ def manifest():
             extra['extra_hosts'] = ['bookstack.local:192.168.145.129']
         if name == 'bridge':
             env['CAPTURE_SEARCH_CHANGES'] = '1'
+        if name == 'search':
+            mounted.append('bridge_events_api_key')
+            env.update(EVENT_HISTORY_URL='http://bridge:8000',
+                       EVENT_HISTORY_KEY_FILE='/run/secrets/bridge_events_api_key')
         service(name, memory, cpu, **copy.deepcopy(app), environment=env,
                 secrets=mounted, configs=configs, ports=ports, **extra)
 

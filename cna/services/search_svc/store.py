@@ -23,6 +23,14 @@ CREATE TABLE IF NOT EXISTS search_versions (
 );
 CREATE TABLE IF NOT EXISTS search_events (event_id uuid PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT now());
 CREATE TABLE IF NOT EXISTS search_state (id integer PRIMARY KEY CHECK(id=1), reconciled_at timestamptz NOT NULL);
+CREATE TABLE IF NOT EXISTS search_rebuilds (
+ rebuild_id uuid PRIMARY KEY,
+ status text NOT NULL DEFAULT 'running' CHECK(status IN ('running', 'done', 'failed')),
+ events_applied bigint NOT NULL DEFAULT 0,
+ started_at timestamptz NOT NULL DEFAULT now(),
+ finished_at timestamptz
+);
+CREATE UNIQUE INDEX IF NOT EXISTS search_one_rebuild_running ON search_rebuilds(status) WHERE status = 'running';
 '''
 
 

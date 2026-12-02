@@ -18,6 +18,9 @@ class Settings(BaseSettings):
         self.circuit_failures = int(value('BOOKSTACK_CIRCUIT_FAILURES', '2'))
         self.circuit_reset_seconds = float(value('BOOKSTACK_CIRCUIT_RESET_SECONDS', '10'))
         self.page_size = int(value('BOOKSTACK_PAGE_SIZE', '100'))
+        self.event_history_url = value('EVENT_HISTORY_URL', 'disabled')
+        if self.event_history_url != 'disabled':
+            self.event_history_key = value('EVENT_HISTORY_KEY')
         self.reconcile_seconds = float(value('RECONCILE_SECONDS', '60'))
         if not 1 <= self.page_size <= 100 or self.reconcile_seconds < 10:
             raise ValueError('Paginacion o intervalo invalido')

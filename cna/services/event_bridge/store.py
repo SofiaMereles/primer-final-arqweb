@@ -1,3 +1,6 @@
+from datetime import datetime, timezone
+from uuid import uuid4
+
 import psycopg
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
@@ -120,6 +123,31 @@ class Store:
                    FROM bridge_event_log''',
                 (event_id, Jsonb(envelope)),
             )
+
+    def append_search_baseline(self, changes, request_id):
+        # El operador pausa las escrituras en BookStack antes de tomar la línea base.
+        with self.connect() as conn:
+            conn.execute('LOCK TABLE bridge_outbox IN SHARE MODE')
+            conn.execute('LOCK TABLE bridge_event_log IN SHARE ROW EXCLUSIVE MODE')
+            if conn.execute("SELECT 1 FROM bridge_event_log WHERE event->>'type' = 'search.baseline.started'").fetchone():
+                raise ValueError('Ya existe una línea base en el registro')
+            if conn.execute('SELECT 1 FROM bridge_outbox WHERE sent_at IS NULL LIMIT 1').fetchone():
+                raise ValueError('Hay publicaciones pendientes en el outbox')
+
+            cursor = conn.execute('SELECT COALESCE(MAX(seq), 0) AS seq FROM bridge_event_log').fetchone()['seq']
+            timestamp = datetime.now(timezone.utc).isoformat()
+            entries = [('search.baseline.started', [])]
+            entries.extend(('search.baseline.document', [change]) for change in changes)
+            first_seq = cursor + 1
+            rows = []
+            for seq, (kind, records) in enumerate(entries, start=first_seq):
+                event_id = str(uuid4())
+                envelope = dict(event_id=event_id, type=kind, version='1.0', occurred_at=timestamp,
+                                request_id=request_id, payload={}, search_changes=records)
+                rows.append((seq, event_id, Jsonb(envelope)))
+            with conn.cursor() as insert:
+                insert.executemany('INSERT INTO bridge_event_log (seq, event_id, event) VALUES (%s,%s,%s)', rows)
+        return {'first_seq': first_seq, 'last_seq': cursor + len(entries), 'documents': len(changes)}
 
     def events_after(self, after_seq, limit):
         with self.connect() as conn:

@@ -18,9 +18,16 @@ class Projection:
         self.documents = {}
         self.versions = {}
         self.events_applied = 0
+        self.has_baseline = False
 
     def apply(self, event):
         """Aplica un cambio y conserva la secuencia de las entidades borradas."""
+        if event.get('type') == 'search.baseline.started':
+            self.documents.clear()
+            self.versions.clear()
+            self.has_baseline = True
+            return False
+
         changes = event.get('search_changes')
         if changes is None:
             return False

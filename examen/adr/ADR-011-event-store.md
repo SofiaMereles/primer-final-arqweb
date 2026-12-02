@@ -1,6 +1,6 @@
 # ADR-011 — Event store y reconstrucción de proyecciones
 
-**Estado.** Decisión de diseño. El registro paginado ya está implementado. La preparación de documentos indexables, la reconstrucción y su recuperación quedan para los siguientes cambios.
+**Estado.** Decisión de diseño. El registro paginado, la captura de documentos y la reconstrucción se verificaron localmente. La recuperación en contenedor y el despliegue en las VMs siguen pendientes.
 
 ## Contexto
 
