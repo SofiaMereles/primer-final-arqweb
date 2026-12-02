@@ -56,8 +56,8 @@ class EventPaginationTests(unittest.TestCase):
             if index < 50:
                 published.append(event["event_id"])
 
-        # Five publisher batches of 10. Keep the final event pending.
-        # Set creation order explicitly so it is independent of clock resolution.
+        # Publicar cinco lotes de diez eventos y dejar el último pendiente.
+        # Fijar el orden de creación para evitar empates de fecha.
         with store.connect() as conn:
             conn.execute("""
                 UPDATE bridge_outbox SET created_at =

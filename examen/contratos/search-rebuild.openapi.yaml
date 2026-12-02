@@ -1,0 +1,81 @@
+openapi: 3.1.0
+info:
+  title: Administración de la reconstrucción del índice
+  version: 1.0.0
+  description: Contrato de diseño de la variante A. La integración HTTP está pendiente.
+servers:
+  - url: https://api.bookstack.local
+security:
+  - ApiKey: []
+paths:
+  /v2/admin/search/rebuild:
+    post:
+      operationId: startSearchRebuild
+      responses:
+        '202':
+          description: Reconstrucción aceptada.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [rebuild_id]
+                properties:
+                  rebuild_id: {type: string, format: uuid}
+        '401':
+          description: Credencial inválida o ausente.
+        '409':
+          description: Ya hay una reconstrucción en curso.
+        '503':
+          description: Almacenamiento o aplicación no disponible.
+  /v2/admin/search/rebuild/{id}:
+    get:
+      operationId: getSearchRebuild
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: {type: string, format: uuid}
+      responses:
+        '200':
+          description: Estado del trabajo.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [rebuild_id, status, events_applied, duration_seconds]
+                properties:
+                  rebuild_id: {type: string, format: uuid}
+                  status: {type: string, enum: [running, done, failed]}
+                  events_applied: {type: integer, minimum: 0}
+                  duration_seconds: {type: number, minimum: 0}
+        '400':
+          description: Identificador inválido.
+        '401':
+          description: Credencial inválida o ausente.
+        '404':
+          description: Trabajo inexistente.
+        '503':
+          description: Almacenamiento o aplicación no disponible.
+  /v2/admin/search/digest:
+    get:
+      operationId: getSearchDigest
+      responses:
+        '200':
+          description: SHA-256 de los documentos del índice activo ordenados por tipo e identificador.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [digest]
+                properties:
+                  digest: {type: string, pattern: '^[0-9a-f]{64}$'}
+        '401':
+          description: Credencial inválida o ausente.
+        '503':
+          description: Índice activo no disponible.
+components:
+  securitySchemes:
+    ApiKey:
+      type: apiKey
+      in: header
+      name: X-API-Key
