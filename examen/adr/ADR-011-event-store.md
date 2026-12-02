@@ -1,6 +1,6 @@
 # ADR-011 — Event store y reconstrucción de proyecciones
 
-**Estado.** Decisión de diseño. El registro paginado, la captura de documentos y la reconstrucción se verificaron localmente. La recuperación en contenedor y el despliegue en las VMs siguen pendientes.
+**Estado.** Implementado. R1–R5 pasaron en CI y la reconstrucción normal y la recuperación se comprobaron en las VMs.
 
 ## Contexto
 
@@ -12,9 +12,11 @@ El TP II normaliza los webhooks de BookStack y publica eventos de páginas en NA
 
 **Datos reproducibles.** Antes de activar la reconstrucción, generar una línea base con las entidades ya indexadas, incluidos libros y páginas, y registrarla como eventos. Las altas y ediciones posteriores deben conservar la representación indexable de la versión capturada: tipo e ID, título, texto plano, URL, datos del libro y fecha o revisión de origen. Las bajas guardan la identidad y la marca de borrado. Se reutilizará la normalización de documentos del TP II. Si para capturar un documento se requiere leer BookStack, esa lectura ocurre antes de guardar el evento reproducible. La reconstrucción lee únicamente del registro.
 
-La línea base debe capturarse con las escrituras de origen pausadas hasta terminar o con un mecanismo que ordene explícitamente la captura y los cambios concurrentes. Los sobres históricos que solo tienen un ID se conservan por trazabilidad. El punto de inicio de la reconstrucción tiene que identificar la línea base y los eventos reproducibles posteriores, ya que esos sobres antiguos no permiten recuperar versiones anteriores que nunca se guardaron.
+La línea base debe capturarse con las escrituras de origen pausadas hasta terminar o con un mecanismo que ordene explícitamente la captura y los cambios concurrentes. Los sobres históricos que solo tienen un ID se conservan por trazabilidad. La reconstrucción lee el registro desde el cursor cero. Al llegar al marcador de línea base, reinicia la proyección en memoria y aplica los documentos de esa captura y los cambios posteriores. Los sobres antiguos sin documentos indexables se omiten.
 
-**Proyección y recuperación.** Persistir el identificador del trabajo y su estado. Construir un índice temporal que se pueda descartar y rehacer con el mismo identificador si se interrumpe el servicio. Aplicar los eventos por `seq` y conservar por entidad el mayor `seq` aplicado, incluso para borrados. Los reenvíos conservan su identidad y su secuencia original. Durante la puesta al día y el intercambio, coordinar al consumidor en vivo y al reconstructor para que los eventos por encima del punto de corte continúen en el índice nuevo. Publicar el índice completo con un intercambio atómico. Mientras tanto, servir el índice anterior si existe, o devolver `503` JSON con `Retry-After`.
+**Proyección y recuperación.** PostgreSQL conserva el identificador y el estado del trabajo. El reconstructor arma la proyección en memoria. Si el proceso se interrumpe, el trabajador nuevo vuelve a leer el registro con el mismo identificador. La secuencia y la fecha de origen evitan que duplicados y versiones atrasadas cambien la proyección. La versión aplicada se conserva incluso en las bajas.
+
+Durante el cierre, el reconstructor toma el mismo bloqueo transaccional que usa la actualización en vivo, lee los eventos que llegaron entretanto y reemplaza las filas del índice. Las filas, el cursor y el estado `done` se confirman en la misma transacción. La actualización en vivo sigue desde ese cursor. Durante el trabajo se sirve el índice activo si conserva documentos o se devuelve `503` JSON con `Retry-After`. Si falla la publicación, se revierte la transacción y el trabajo queda en `failed`.
 
 ## Alternativa descartada
 
@@ -25,6 +27,6 @@ Reproducir el historial únicamente desde JetStream. El broker resuelve la entre
 - El registro crece con el tráfico. Guardar texto indexable aumenta el uso de disco y exige proteger el acceso de lectura al historial.
 - El bloqueo de asignación de secuencias serializa las escrituras. Si el proceso cae entre la confirmación de NATS y el commit local, el outbox reintenta. La deduplicación del broker tiene una ventana finita.
 - La línea base recupera el estado capturado en ese momento. Las versiones históricas ausentes no se pueden reconstruir.
-- Hacer el trabajo de nuevo tras un reinicio simplifica la recuperación, pero aumenta el tiempo para índices grandes. Mantener un índice temporal también aumenta el uso de disco mientras dura el trabajo.
+- Hacer el trabajo de nuevo tras un reinicio simplifica la recuperación, pero aumenta el tiempo para índices grandes. La proyección temporal aumenta el uso de memoria. El reemplazo final escribe toda la proyección en una transacción.
 
 Ver [diagrama de reconstrucción](../diagramas/reconstruccion-indice.mmd).

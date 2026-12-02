@@ -13,14 +13,14 @@ sequenceDiagram
     S->>DB: Guardar rebuild_id y estado running
     S-->>GW: 202 y rebuild_id
     GW-->>Admin: 202 y rebuild_id
-    S->>DB: Abrir indice temporal
+    Note over S: Armar la proyeccion temporal en memoria
 
-    loop Paginas de la linea base y eventos siguientes
+    loop Paginas desde el cursor cero
         S->>B: GET /v2/events con after_seq y limit
         B->>E: Leer eventos ordenados por seq
         E-->>B: Eventos y ultimo seq
         B-->>S: Eventos y next_after_seq
-        S->>DB: Aplicar eventos al temporal por seq
+        S->>S: Reiniciar al ver la linea base y aplicar por seq en memoria
     end
 
     Editor->>B: Publicar una edicion
@@ -31,12 +31,13 @@ sequenceDiagram
         Admin->>GW: Consultar busqueda durante la interrupcion
         GW-->>Admin: 503 JSON con Retry-After
         Note over S: search-svc vuelve a iniciar
-        S->>DB: Recuperar rebuild_id y rehacer el temporal
-        S->>B: Volver a leer desde la linea base
+        S->>DB: Recuperar el rebuild_id en running
+        S->>S: Rehacer la proyeccion en memoria
+        S->>B: Volver a leer desde el cursor cero
         B->>E: Leer eventos reproducibles
         E-->>B: Historial con la edicion
         B-->>S: Historial paginado
-        S->>DB: Aplicar sin publicar resultados parciales
+        S->>S: Aplicar en memoria sin servir resultados parciales
     else Servicio en funcionamiento
         Admin->>GW: GET /v2/search
         GW->>S: Buscar mientras se reconstruye
@@ -49,14 +50,19 @@ sequenceDiagram
         end
     end
 
-    S->>B: Leer hasta el punto de corte coordinado
+    S->>DB: Tomar el bloqueo de actualizacion del indice
+    S->>B: Leer desde el ultimo cursor hasta una pagina vacia
     B->>E: Obtener eventos restantes, incluida la edicion si falta
     E-->>B: Eventos hasta el punto de corte
     B-->>S: Eventos restantes
-    S->>DB: Aplicar los pendientes e intercambiar el indice atomicamente
-    Note over S,DB: Los eventos posteriores al punto de corte se aplican al indice nuevo
-    S->>DB: Guardar done, eventos aplicados y duracion
+    S->>S: Aplicar los eventos pendientes en memoria
+    alt Publicacion correcta
+        S->>DB: Confirmar indice, cursor y estado done en una transaccion
+        Note over S,DB: La actualizacion en vivo continua desde el cursor guardado
+    else Error durante la publicacion
+        S->>DB: Revertir la transaccion y registrar failed
+    end
     Admin->>GW: GET /v2/admin/search/rebuild/{id}
     GW->>S: Consultar estado
-    S-->>GW: done, eventos aplicados y duracion
+    S-->>GW: Estado final, eventos aplicados y duracion
     GW-->>Admin: 200 y estado final
