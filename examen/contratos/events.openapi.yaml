@@ -1,0 +1,62 @@
+openapi: 3.1.0
+info:
+  title: Registro de eventos de BookStack
+  version: 1.0.0
+servers:
+  - url: https://api.bookstack.local
+paths:
+  /v2/events:
+    get:
+      operationId: listPublishedEvents
+      summary: Leer eventos confirmados en orden de secuencia
+      security:
+        - ApiKey: []
+      parameters:
+        - in: query
+          name: after_seq
+          description: Cursor exclusivo. Usar next_after_seq para continuar.
+          schema: {type: integer, format: int64, minimum: 0, maximum: 9223372036854775807, default: 0}
+        - in: query
+          name: limit
+          schema: {type: integer, minimum: 1, maximum: 500, default: 100}
+      responses:
+        '200':
+          description: Página ordenada por seq ascendente.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [events, next_after_seq]
+                properties:
+                  events:
+                    type: array
+                    items:
+                      type: object
+                      required: [seq, event_id, type, version, occurred_at, request_id, payload]
+                      properties:
+                        seq: {type: integer, format: int64, minimum: 1}
+                        event_id: {type: string, format: uuid}
+                        type: {type: string}
+                        version: {type: string}
+                        occurred_at: {type: string, format: date-time}
+                        request_id: {type: string}
+                        payload: {type: object}
+                  next_after_seq:
+                    type: integer
+                    format: int64
+                    minimum: 0
+                    description: Última secuencia devuelta, o el cursor recibido si la página está vacía.
+        '400':
+          description: Cursor o límite inválido.
+        '401':
+          description: Clave ausente o inválida.
+        '429':
+          description: Límite de solicitudes del gateway alcanzado.
+        '503':
+          description: Servicio o almacenamiento temporalmente indisponible.
+components:
+  securitySchemes:
+    ApiKey:
+      type: apiKey
+      in: header
+      name: X-API-Key

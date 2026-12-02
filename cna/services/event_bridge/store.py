@@ -15,6 +15,29 @@ CREATE TABLE IF NOT EXISTS bridge_outbox (
 );
 CREATE INDEX IF NOT EXISTS bridge_pending ON bridge_outbox(created_at) WHERE sent_at IS NULL;
 ALTER TABLE bridge_outbox ADD COLUMN IF NOT EXISTS traceparent text;
+CREATE TABLE IF NOT EXISTS bridge_event_log (
+    seq bigint PRIMARY KEY CHECK (seq > 0),
+    event_id uuid UNIQUE NOT NULL,
+    event jsonb NOT NULL
+);
+LOCK TABLE bridge_event_log IN SHARE ROW EXCLUSIVE MODE;
+
+INSERT INTO bridge_event_log (seq, event_id, event)
+SELECT
+    latest.seq + ROW_NUMBER() OVER (ORDER BY outbox.sent_at, outbox.event_id),
+    outbox.event_id,
+    outbox.event
+FROM bridge_outbox AS outbox
+CROSS JOIN (
+    SELECT COALESCE(MAX(seq), 0) AS seq
+    FROM bridge_event_log
+) AS latest
+WHERE outbox.sent_at IS NOT NULL
+  AND NOT EXISTS (
+      SELECT 1
+      FROM bridge_event_log AS recorded
+      WHERE recorded.event_id = outbox.event_id
+);
 '''
 
 
@@ -59,4 +82,34 @@ class Store:
 
     def sent(self, event_id):
         with self.connect() as conn:
-            conn.execute('UPDATE bridge_outbox SET sent_at=now(),lease_until=NULL WHERE event_id=%s', (event_id,))
+            published = conn.execute(
+                '''UPDATE bridge_outbox
+                   SET sent_at = now(), lease_until = NULL
+                   WHERE event_id = %s AND sent_at IS NULL
+                   RETURNING event''',
+                (event_id,),
+            ).fetchone()
+
+            if published is None:
+                return
+
+            conn.execute(
+                'LOCK TABLE bridge_event_log IN SHARE ROW EXCLUSIVE MODE'
+            )
+            conn.execute(
+                '''INSERT INTO bridge_event_log (seq, event_id, event)
+                   SELECT COALESCE(MAX(seq), 0) + 1, %s, %s
+                   FROM bridge_event_log''',
+                (event_id, Jsonb(published['event'])),
+            )
+
+    def events_after(self, after_seq, limit):
+        with self.connect() as conn:
+            return conn.execute(
+                '''SELECT seq, event
+                   FROM bridge_event_log
+                   WHERE seq > %s
+                   ORDER BY seq
+                   LIMIT %s''',
+                (after_seq, limit),
+            ).fetchall()

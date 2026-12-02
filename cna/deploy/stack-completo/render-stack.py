@@ -96,6 +96,8 @@ def manifest():
         if name == 'bridge':
             mounted[-1] = {'source': api_key, 'target': 'webhook_token'}
             env['WEBHOOK_TOKEN_FILE'] = '/run/secrets/webhook_token'
+            mounted.append('bridge_events_api_key')
+            env['SERVICE_API_KEY_FILE'] = '/run/secrets/bridge_events_api_key'
         if name == 'search':
             mounted.append('bookstack_api_token')
             env.update(book_env, BOOKSTACK_TOKEN_FILE='/run/secrets/bookstack_api_token',

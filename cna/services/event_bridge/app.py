@@ -7,7 +7,7 @@ import time
 from contextlib import asynccontextmanager, suppress, nullcontext
 from datetime import datetime, timezone
 from uuid import uuid4
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, Query, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, Response
 from audit_svc import telemetry
@@ -114,6 +114,20 @@ def create_app(settings=None, store=None, broker=None):
     @app.get('/metrics')
     def metrics():
         return Response(generate_latest(registry), media_type=CONTENT_TYPE_LATEST)
+
+    @app.get('/v2/events')
+    def events(
+        after_seq: int = Query(0, ge=0, le=2**63 - 1),
+        limit: int = Query(100, ge=1, le=500),
+    ):
+        rows = store.events_after(after_seq, limit)
+        return {
+            'events': [
+                {**row['event'], 'seq': row['seq']}
+                for row in rows
+            ],
+            'next_after_seq': rows[-1]['seq'] if rows else after_seq,
+        }
 
     @app.post('/internal/webhooks/bookstack')
     async def webhook(request: Request):
